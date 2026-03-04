@@ -29,6 +29,9 @@ type KeysIndexerServiceStorage = {
   [valIndex: number]: KeyInfo;
 };
 
+// Reverse index: pubKey -> validatorIndex for O(1) lookups
+type PubKeyIndex = Map<string, number>;
+
 export class ModuleNotFoundError extends Error {}
 
 @Injectable()
@@ -37,6 +40,7 @@ export class KeysIndexer implements OnApplicationBootstrap {
 
   private info: Low<KeysIndexerServiceInfo>;
   private storage: Low<KeysIndexerServiceStorage>;
+  private pubKeyIndex: PubKeyIndex = new Map();
 
   constructor(
     @Inject(LOGGER_PROVIDER) protected readonly logger: LoggerService,
@@ -56,17 +60,16 @@ export class KeysIndexer implements OnApplicationBootstrap {
   };
 
   public getFullKeyInfoByPubKey = (pubKey: string): FullKeyInfo | undefined => {
-    for (const [validatorIndex, keyInfo] of Object.entries(this.storage.data)) {
-      if (keyInfo.pubKey === pubKey) {
-        return {
-          operatorId: keyInfo.operatorId,
-          keyIndex: keyInfo.keyIndex,
-          pubKey,
-          validatorIndex: Number(validatorIndex),
-        };
-      }
-    }
-    return undefined;
+    const validatorIndex = this.pubKeyIndex.get(pubKey);
+    if (validatorIndex === undefined) return undefined;
+    const keyInfo = this.storage.data[validatorIndex];
+    if (!keyInfo) return undefined;
+    return {
+      operatorId: keyInfo.operatorId,
+      keyIndex: keyInfo.keyIndex,
+      pubKey,
+      validatorIndex,
+    };
   };
 
   public isTimeToUpdate(finalizedHeader: BlockHeaderResponse): boolean {
@@ -106,6 +109,7 @@ export class KeysIndexer implements OnApplicationBootstrap {
     this.info.data.lastValidatorsCount = totalValLength;
     await this.info.write();
     await this.storage.write();
+    this.rebuildPubKeyIndex();
   }
 
   public isTrustedForAnyDuty(slotNumber: Slot): boolean {
@@ -154,6 +158,7 @@ export class KeysIndexer implements OnApplicationBootstrap {
     );
     await this.info.read();
     await this.storage.read();
+    this.rebuildPubKeyIndex();
 
     if (this.info.data.moduleId == 0) {
       const modulesResp = await this.keysapi.getModules();
@@ -183,6 +188,13 @@ export class KeysIndexer implements OnApplicationBootstrap {
         finalizedSlot,
         async (state, finalizedSlot): Promise<number> => await this.initStorage(state, finalizedSlot),
       );
+    }
+  }
+
+  private rebuildPubKeyIndex(): void {
+    this.pubKeyIndex.clear();
+    for (const [valIndex, keyInfo] of Object.entries(this.storage.data)) {
+      this.pubKeyIndex.set(keyInfo.pubKey, Number(valIndex));
     }
   }
 
@@ -225,17 +237,19 @@ export class KeysIndexer implements OnApplicationBootstrap {
     const csmKeys = await this.keysapi.findModuleKeys(this.info.data.moduleId, newValKeys);
     this.keysapi.healthCheck(this.consensus.slotToTimestamp(finalizedSlot), csmKeys.meta);
     this.logger.log(`New appeared CSM validators count: ${csmKeys.data.keys.length}`);
-    const valKeysLength = newValKeys.length;
+    const csmKeysMap = new Map<string, Key>();
     for (const csmKey of csmKeys.data.keys) {
-      for (let i = 0; i < valKeysLength; i++) {
-        if (newValKeys[i] != csmKey.key || !csmKey.used) continue;
-        const index = i + this.info.data.lastValidatorsCount;
-        this.storage.data[index] = {
-          operatorId: csmKey.operatorIndex,
-          keyIndex: csmKey.index,
-          pubKey: csmKey.key,
-        };
-      }
+      if (csmKey.used) csmKeysMap.set(csmKey.key, csmKey);
+    }
+    for (let i = 0; i < newValKeys.length; i++) {
+      const csmKey = csmKeysMap.get(newValKeys[i]);
+      if (!csmKey) continue;
+      const index = i + this.info.data.lastValidatorsCount;
+      this.storage.data[index] = {
+        operatorId: csmKey.operatorIndex,
+        keyIndex: csmKey.index,
+        pubKey: csmKey.key,
+      };
     }
     return totalValLength;
   }

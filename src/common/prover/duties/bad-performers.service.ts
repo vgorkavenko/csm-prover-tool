@@ -253,17 +253,19 @@ export class BadPerformersService {
     keys: InvolvedKeysWithBadPerformance,
   ): Promise<InvolvedKeysWithBadPerformance | undefined> {
     const latestBlockHash = toHex(headBlockInfo.body.executionPayload.blockHash);
-    const unproven: InvolvedKeysWithBadPerformance = [];
 
     this.logger.log('🔍 Searching for unproven bad performers');
 
-    for (const key of keys) {
-      const proved = await this.exitPenalties.isEjectionProved(latestBlockHash, key);
-      if (proved) {
-        this.logger.warn(`Validator ${key.validatorIndex} already proven as a bad performer`);
+    const results = await Promise.all(
+      keys.map((key) => this.exitPenalties.isEjectionProved(latestBlockHash, key)),
+    );
+    const unproven: InvolvedKeysWithBadPerformance = [];
+    for (let i = 0; i < keys.length; i++) {
+      if (results[i]) {
+        this.logger.warn(`Validator ${keys[i].validatorIndex} already proven as a bad performer`);
         continue;
       }
-      unproven.push(key);
+      unproven.push(keys[i]);
     }
     if (unproven.length == 0) {
       this.logger.log('All keys are already proven as bad performers');
@@ -278,19 +280,21 @@ export class BadPerformersService {
     keys: InvolvedKeysWithBadPerformance,
   ): Promise<InvolvedKeysWithBadPerformance | undefined> {
     const latestBlockHash = toHex(headBlockInfo.body.executionPayload.blockHash);
-    const nonWithdrawn: InvolvedKeysWithBadPerformance = [];
 
     this.logger.log('🔍 Searching for non-withdrawn bad performers');
 
-    for (const key of keys) {
-      const withdrawalProved = await this.csm.isWithdrawalProved(latestBlockHash, key);
-      if (withdrawalProved) {
+    const results = await Promise.all(
+      keys.map((key) => this.csm.isWithdrawalProved(latestBlockHash, key)),
+    );
+    const nonWithdrawn: InvolvedKeysWithBadPerformance = [];
+    for (let i = 0; i < keys.length; i++) {
+      if (results[i]) {
         this.logger.warn(
-          `Validator ${key.validatorIndex} already reported as withdrawn. No need to prove as a bad performer`,
+          `Validator ${keys[i].validatorIndex} already reported as withdrawn. No need to prove as a bad performer`,
         );
         continue;
       }
-      nonWithdrawn.push(key);
+      nonWithdrawn.push(keys[i]);
     }
     if (nonWithdrawn.length == 0) {
       this.logger.log('All bad performers are already reported as withdrawn');

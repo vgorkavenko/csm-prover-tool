@@ -82,7 +82,10 @@ export class RootsStack implements OnModuleInit, OnApplicationBootstrap {
     const lastProcessed = () => Number(this.info.data.lastProcessedRootSlot?.slotNumber);
     const getSlotTimeDiffWithNow = () => Date.now() - this.consensus.slotToTimestamp(lastProcessed()) * 1000;
     const rootsStackSize = () => Object.keys(this.storage.data).length;
-    const rootsStackOldestSlot = () => Math.min(...Object.keys(this.storage.data).map(Number));
+    const rootsStackOldestSlot = () => {
+      const keys = Object.keys(this.storage.data).map(Number);
+      return keys.length > 0 ? Math.min(...keys) : 0;
+    };
     this.prometheus.getOrCreateMetric('Gauge', {
       name: METRIC_DATA_ACTUALITY,
       help: 'Data actuality',

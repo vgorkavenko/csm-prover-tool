@@ -31,9 +31,12 @@ export class WithdrawalsService {
     const withdrawals = this.getFullWithdrawals(blockInfo, keyInfoFn);
     if (!Object.keys(withdrawals).length) return {};
     const unproven: InvolvedKeysWithWithdrawal = {};
-    for (const [valIndex, keyWithWithdrawalInfo] of Object.entries(withdrawals)) {
-      const proved = await this.csm.isWithdrawalProved('latest', keyWithWithdrawalInfo);
-      if (!proved) unproven[Number(valIndex)] = keyWithWithdrawalInfo;
+    const entries = Object.entries(withdrawals);
+    const results = await Promise.all(
+      entries.map(([, keyWithWithdrawalInfo]) => this.csm.isWithdrawalProved('latest', keyWithWithdrawalInfo)),
+    );
+    for (let i = 0; i < entries.length; i++) {
+      if (!results[i]) unproven[Number(entries[i][0])] = entries[i][1];
     }
     const unprovenCount = Object.keys(unproven).length;
     if (!unprovenCount) {
